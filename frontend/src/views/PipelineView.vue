@@ -62,8 +62,18 @@
           </div>
           <div class="chain-node-data" v-if="node.data">
             <span v-for="(value, key) in node.data" :key="key" class="data-item">
-              <em>{{ key }}:</em> {{ value }}
+              <em>{{ key }}:</em>
+              <template v-if="node.measurements && node.measurements[key]">
+                <span class="measure-tag" :class="measureClass(node.measurements[key].result)">
+                  {{ node.measurements[key].result }}
+                </span>
+                <span>{{ node.measurements[key].result === '缺测' ? '待补测' : value }}</span>
+              </template>
+              <template v-else>{{ value }}</template>
             </span>
+          </div>
+          <div v-if="node.missing_indicators && node.missing_indicators.length" class="missing-banner">
+            缺测指标（不按 0 判定、不产生告警）：{{ node.missing_indicators.join('、') }}
           </div>
           <div v-if="node.eutrophication_risk" class="chain-badge" :class="node.eutrophication_risk === '高' ? 'badge-danger' : 'badge-ok'">
             富营养化风险: {{ node.eutrophication_risk }}
@@ -126,6 +136,12 @@ function getModuleName(key: string): string {
   }
 }
 
+function measureClass(result: string): string {
+  if (result === '缺测') return 'tag-missing'
+  if (result === '超出范围') return 'tag-danger'
+  return 'tag-ok'
+}
+
 async function runAnalysis() {
   loading.value = true
   errorMessage.value = ''
@@ -185,6 +201,17 @@ onMounted(() => {
   border-radius: 3px; font-size: 0.8rem; margin-right: 0.25rem;
 }
 .chain-arrow { text-align: center; color: var(--text-secondary, #999); font-size: 1rem; padding: 0.1rem 0; }
+.measure-tag {
+  display: inline-block; padding: 0.05rem 0.45rem; border-radius: 999px;
+  font-size: 0.72rem; white-space: nowrap; margin-right: 0.15rem;
+}
+.tag-missing { background: #f3e8ff; color: #7c3aed; }
+.tag-danger { background: #fde8e8; color: #c0392b; }
+.tag-ok { background: #e8f5e9; color: #2e7d32; }
+.missing-banner {
+  margin-top: 0.35rem; padding: 0.3rem 0.5rem; border-radius: 4px;
+  background: #f3e8ff; color: #7c3aed; font-size: 0.8rem;
+}
 .text-danger { color: #c0392b; }
 .text-warning { color: #e67e22; }
 .text-ok { color: #2e7d32; }

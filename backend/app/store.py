@@ -14,12 +14,32 @@ class Store:
         self._tables: dict[str, list[dict[str, Any]]] = {
             name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
         }
+        # 补采（补测）请求独立存放，不属于 18 个业务模块，不参与模块计数
+        self._resample_table: list[dict[str, Any]] = []
+        self._tables["_resample_requests"] = self._resample_table
+        # 报告证据附件按报告id懒建，同样不进入业务模块计数
+        self._evidence_tables: dict[int, list[dict[str, Any]]] = {}
 
     def module_names(self) -> list[str]:
-        return sorted(self._tables)
+        # 下划线开头的内部表不作为业务模块对外暴露
+        return sorted(name for name in self._tables if not name.startswith("_"))
 
     def rows(self, module: str) -> list[dict[str, Any]]:
+        # 内部表统一走专用访问器，保证任何调用方拿到的都是同一份列表
+        if module == "_resample_requests":
+            return self.resample_requests()
+        if module.startswith("_report_evidence_"):
+            report_id = int(module.rsplit("_", 1)[1])
+            return self.report_evidence(report_id)
         return self._tables.setdefault(module, [])
+
+    def resample_requests(self) -> list[dict[str, Any]]:
+        """补采请求专用表：始终指向同一份内部表，避免 setdefault 生成脱节空表。"""
+        return self._resample_table
+
+    def report_evidence(self, report_id: int) -> list[dict[str, Any]]:
+        """报告证据附件专用表：每份报告一张内部表，不进入业务模块计数。"""
+        return self._evidence_tables.setdefault(report_id, [])
 
     def find(self, module: str, entry_id: int) -> dict[str, Any] | None:
         for row in self.rows(module):

@@ -74,8 +74,12 @@
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
-          <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
+          <span>{{ field }}{{ requiredFields.has(field) ? ' *' : '（可缺测，留空即待补测）' }}</span>
+          <input
+            v-model="createValues[field]"
+            :data-testid="`create-${field}`"
+            :required="requiredFields.has(field)"
+          />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -112,6 +116,9 @@ const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+// 与后端各领域服务 REQUIRED_FIELDS 约定一致：每模块前三个字段为必填，
+// 其余字段允许留空表示缺测（如只填温度、盐度、溶解氧而缺 pH）。
+const requiredFields = new Set(meta.fields.slice(0, 3))
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})

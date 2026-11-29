@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Query
 
-from app.services import service_for, SERVICES
+from app.services import service_for
+from app.services.measurement import evaluate_water_quality
 
 router = APIRouter(prefix="/api/pipeline", tags=["跨模块数据流"])
 
@@ -49,20 +50,22 @@ def analysis_chain(station: str = Query(..., description="监测站点名称")) 
     station_sediment = [r for r in sediment_rows if station in str(r.get("采样站点", ""))]
     station_pollution = [r for r in pollution_rows if station in str(r.get("排查区域", ""))]
 
-    # 2. 分析水质异常
+    # 2. 分析水质异常：缺测不告警、不伪造成 0；明确填写的 0.0 仍按阈值判定
     for wr in station_water:
-        ph = _safe_float(wr.get("pH值"))
-        do_val = _safe_float(wr.get("溶解氧"))
-        turbidity = _safe_float(wr.get("浊度"))
+        evaluation = evaluate_water_quality(wr)
         issues = []
-        if ph < 6.5 or ph > 8.5:
-            issues.append(f"pH值{ph}超出正常范围[6.5,8.5]")
-            alerts.append(f"水质异常(pH={ph})")
-        if do_val < 4.0:
-            issues.append(f"溶解氧{do_val}mg/L低于4.0mg/L阈值")
-            alerts.append(f"低氧预警(DO={do_val})")
-        if turbidity > 25.0:
-            issues.append(f"浊度{turbidity}NTU超过25NTU阈值")
+        for result in evaluation.values():
+            if result.is_out_of_range and result.issue:
+                issues.append(result.issue)
+                if result.field == "pH值":
+                    alerts.append(f"水质异常(pH={result.value})")
+                elif result.field == "溶解氧":
+                    alerts.append(f"低氧预警(DO={result.value})")
+
+        # 缺测指标单独标记，供报告员回看时区分缺测、有效实测、超限三类结果
+        missing = [result.label for result in evaluation.values() if result.is_missing]
+        if missing:
+            issues.append(f"缺测指标（待补测，不参与阈值判定）：{'、'.join(missing)}")
 
         chain.append({
             "module": "water_quality",
@@ -70,6 +73,8 @@ def analysis_chain(station: str = Query(..., description="监测站点名称")) 
             "record_id": wr.get("id"),
             "status": wr.get("status"),
             "data": {k: wr.get(k) for k in ["水温读数", "盐度读数", "溶解氧", "pH值", "浊度"]},
+            "measurements": {key: value.as_evidence() for key, value in evaluation.items()},
+            "missing_indicators": missing,
             "issues": issues,
         })
 
@@ -246,13 +251,18 @@ def station_health_summary(station: str = Query(...)) -> dict[str, Any]:
         "red_tide_risk": 0,
     }
 
+    missing_indicators: list[str] = []
     for wr in station_water:
-        ph = _safe_float(wr.get("pH值"))
-        do_val = _safe_float(wr.get("溶解氧"))
-        if ph < 6.5 or ph > 8.5:
-            scores["water_quality"] -= 20
-        if do_val < 4.0:
-            scores["water_quality"] -= 25
+        evaluation = evaluate_water_quality(wr)
+        for result in evaluation.values():
+            if result.is_missing:
+                # 缺测不扣分，仅提示待补测，避免把缺测当成 0 误罚
+                missing_indicators.append(f"记录{wr.get('id')}:{result.label}")
+                continue
+            if result.field == "pH值" and result.is_out_of_range:
+                scores["water_quality"] -= 20
+            elif result.field == "溶解氧" and result.is_out_of_range:
+                scores["water_quality"] -= 25
 
     for nr in station_nutrient:
         nitrate = _safe_float(nr.get("硝酸盐浓度"))
@@ -274,6 +284,7 @@ def station_health_summary(station: str = Query(...)) -> dict[str, Any]:
         "scores": scores,
         "overall_health": round(total_score, 1),
         "status": "健康" if total_score >= 80 else ("一般" if total_score >= 60 else "需要关注"),
+        "missing_indicators": missing_indicators,
         "red_tide_active": any(
             station in str(r.get("发生海域", "")) and r.get("status") in ("持续中", "已上报")
             for r in red_tide_rows
